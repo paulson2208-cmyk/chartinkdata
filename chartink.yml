@@ -1,0 +1,46 @@
+# Downloads the Chartink screener CSV at 21:00 IST, Monday–Friday, and saves it in this repository (csv/ folder).
+# GitHub may start it 5–30 minutes late at busy times. Run it by hand any time: Actions tab → "Chartink daily CSV" → Run workflow.
+name: Chartink daily CSV
+on:
+  schedule:
+    - cron: "30 15 * * 1-5"     # 15:30 UTC = 21:00 IST
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: chartink
+jobs:
+  download:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install browser
+        run: |
+          pip install playwright
+          python -m playwright install --with-deps chromium
+      - name: Chartink login (optional secret CHARTINK_STATE)
+        env:
+          CHARTINK_STATE: ${{ secrets.CHARTINK_STATE }}
+        run: |
+          if [ -n "$CHARTINK_STATE" ]; then printf '%s' "$CHARTINK_STATE" > /tmp/chartink_state.json; fi
+      - name: Download CSV
+        run: |
+          STATE_ARG=""; [ -f /tmp/chartink_state.json ] && STATE_ARG="--state /tmp/chartink_state.json"
+          python chartink_autodownload.py --once --folder csv $STATE_ARG
+      - name: Save screenshot if it failed
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: chartink-screenshot
+          path: csv/_chartink_no_csv_button_*.png
+          if-no-files-found: ignore
+      - name: Commit the new file
+        run: |
+          rm -f csv/_chartink_no_csv_button_*.png
+          git config user.name "chartink-bot"
+          git config user.email "chartink-bot@users.noreply.github.com"
+          git add csv
+          git diff --cached --quiet && echo "no new data (holiday / unchanged)" || (git commit -m "Chartink CSV $(TZ=Asia/Kolkata date +%F)" && git push)
